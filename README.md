@@ -28,7 +28,7 @@
 
 1. Download `IV0000-JFPS40000_00-JELLYFINPS400000.pkg` from the [latest release](https://github.com/jw-notes/JellyFin-PS4/releases/latest).
 2. Copy it to the PS4 and install it with the Package Installer (Debug Settings › Game › Package Installer).
-3. Open **Jellyfin [PS]** and type your server's address with its port, for example `http://192.168.1.100:8096`.
+3. Open **Jellyfin [PS]** and type your server's address with its port, for example `http://192.168.1.100:8096`. An `https://` address behind a reverse proxy works too; if the PS4 doesn't trust its certificate, sign-in offers to trust that server.
 4. Sign in with **Quick Connect** (approve the code in Jellyfin on your phone or PC) or your username and password.
 
 **Updating:** the app checks for a new version every time it starts. Settings › System › **Software Update** downloads it to `/data/pkg`; install it from the Package Installer. Your sign-in and settings are kept.
@@ -113,7 +113,7 @@
 | Left / Right | Scrub (hold to go faster); a preview of the scene shows above the bar |
 | Up / Down | Move between the scrub bar and the controls (Play, Volume, Picture) |
 | L2 / R2 | Previous / next chapter (or 5 minutes back / forward when the film has none) |
-| Options | Options: Chapters, Audio / Subtitles, Picture, Playback Statistics; for a show also Next / Previous Episode and Skip Intros / Credits |
+| Options | Options: Chapters, Audio / Subtitles, Picture, Playback Statistics; for a show also Next / Previous Episode and Skip Intros / Credits; while subtitles show, Subtitle Delay (Left / Right, 0.1 s a step) and, for text, Subtitle Size / Position |
 | L1 / R1 | Previous / next episode |
 | Triangle | Audio and subtitles, or Skip Intro / Skip Credits when it shows |
 | Square | Hide the bar |
@@ -204,6 +204,7 @@
 | Playback › Playback Statistics | The R3 panel, kept on or off. |
 | Subtitles › Draw Subtitles | Console keeps films playing directly; Server burns them into the picture. |
 | Subtitles › Subtitle Font / Colour | Three fonts, three colours. |
+| Subtitles › Subtitle Size / Position | Small to Extra Large, and Lower to Highest, for text subtitles. Disc (PGS) subtitles keep their own. |
 | Live TV › Guide Address | An XMLTV guide for your channels; updated at launch. |
 | Display › Home Order | Put your libraries in your own order. |
 | Display › Theme / Language / Screensaver | How the app looks. |
@@ -228,6 +229,8 @@
 | Subtitles don't show | Check Settings › Subtitles › Draw Subtitles is *Console*. |
 | Seek previews are slow to appear | Turn on trickplay images in Jellyfin (Dashboard › Libraries › your library). Without them the PS4 takes each picture from the file itself, which takes a moment. |
 | Sent back to the sign-in screen | Update the app; this was fixed for Jellyfin 10.12 and 12. |
+| "Untrusted certificate" at sign-in | The PS4's list of certificate authorities is old, so self-signed and some newer certificates are refused. Choose Trust and connect if it is your own server. |
+| Subtitles out of step | Options › Subtitle Delay while watching: Left / Right, 0.1 s a step. |
 
 **Reporting a problem:** turn on Settings › System › **Debug Logging**, repeat the problem, and attach the log from `/data/JellyFin-PS4-logs/` to a [GitHub issue](https://github.com/jw-notes/JellyFin-PS4/issues). The log never contains your password or token.
 

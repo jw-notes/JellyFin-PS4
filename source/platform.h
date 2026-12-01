@@ -33,6 +33,8 @@ std::string resource_report();
 // The audio track the next player_open() starts on, as the player numbers them
 // (1 for the file's first); 0 lets it choose.
 void player_prefer_audio(int track);
+// Where the next player_open() starts, in ms from the start of the film (0: the beginning).
+void player_prefer_start(uint64_t ms);
 bool player_open(const std::string& url);
 // The audio tracks of the file playing, and switching among them in place.
 struct PlayerAudioTrack { int id=0; std::string label; bool selected=false; };
@@ -43,6 +45,14 @@ void player_prefer_subtitle(int track,const std::string& url,int64_t delay_ms);
 // The file's subtitle tracks (PlayerAudioTrack's fields), and a switch in place (0: off).
 std::vector<PlayerAudioTrack> player_subtitle_tracks();
 void player_select_subtitle(int track);
+// Subtitles the console draws: 0 none, 1 text, 2 a picture (PGS, DVD).
+int player_subtitles_drawn();
+// The viewer's subtitle delay in ms (positive: later), on top of any the stream
+// needs; it lasts until changed. Size and height follow settings.sub_size /
+// sub_pos, applied now by player_subtitle_look().
+void player_subtitle_delay(int ms);
+int player_subtitle_delay_ms();
+void player_subtitle_look();
 // Subtitle files beside the next file player_open() plays (a USB drive's
 // "Film.en.srt"). player_subtitle_tracks() lists them after the file's own, with
 // ids below 0; one is loaded only when chosen.

@@ -79,7 +79,7 @@ static void downloads_screen();
 // What Options downloads from a library: one file, or all of an album, season or series.
 static bool downloadable(const char* t){for(const char* k:{"Movie","Episode","Video","Audio","MusicAlbum","Season","Series"})if(!strcmp(t,k))return true;return false;}
 enum SettingSection { SEC_PLAYBACK, SEC_SUBTITLES, SEC_LIVETV, SEC_DISPLAY, SEC_ACCOUNT, SEC_SYSTEM, SEC__COUNT };
-enum SettingId { SET_QUALITY, SET_HD1080, SET_RESUME, SET_SKIP_INTRO, SET_SKIP_OUTRO, SET_METHOD, SET_STATS, SET_SUB_DRAW, SET_SUB_FONT, SET_SUB_COLOUR, SET_GUIDE_UPDATE, SET_GUIDE_AUTO, SET_GUIDE_URL, SET_ONNOW, SET_SHARE, SET_THEME, SET_LANGUAGE, SET_HOME_ORDER, SET_SAVER, SET_SAVER_DELAY, SET_SIGN_OUT, SET_DOWNLOADS, SET_DOWNLOAD_TO, SET_UPDATE, SET_ABOUT, SET_DEBUG, SET_EXIT };
+enum SettingId { SET_QUALITY, SET_HD1080, SET_RESUME, SET_SKIP_INTRO, SET_SKIP_OUTRO, SET_METHOD, SET_STATS, SET_SUB_DRAW, SET_SUB_FONT, SET_SUB_COLOUR, SET_SUB_SIZE, SET_SUB_POS, SET_GUIDE_UPDATE, SET_GUIDE_AUTO, SET_GUIDE_URL, SET_ONNOW, SET_SHARE, SET_THEME, SET_LANGUAGE, SET_HOME_ORDER, SET_SAVER, SET_SAVER_DELAY, SET_SIGN_OUT, SET_DOWNLOADS, SET_DOWNLOAD_TO, SET_UPDATE, SET_ABOUT, SET_DEBUG, SET_EXIT };
 struct SettingDef { SettingId id; SettingSection section; const char* label; const char* description; bool action; };
 static const SettingDef SETTING_ROWS[]={
  {SET_QUALITY,SEC_PLAYBACK,"Quality","The highest bitrate the server streams at. Lower it if playback\nstops to buffer; raise it for a sharper picture on a fast network.",false},
@@ -93,6 +93,8 @@ static const SettingDef SETTING_ROWS[]={
  {SET_SUB_DRAW,SEC_SUBTITLES,"Draw Subtitles","Console draws subtitles over the original file, so a film with them still plays\ndirectly. Server burns them into the picture, which means converting the video.",false},
  {SET_SUB_FONT,SEC_SUBTITLES,"Subtitle Font","The typeface subtitles are drawn in.\nLeft and Right step through the choices.",false},
  {SET_SUB_COLOUR,SEC_SUBTITLES,"Subtitle Colour","The colour subtitles are drawn in.\nWhite is the broadcast default; the others are softer.",false},
+ {SET_SUB_SIZE,SEC_SUBTITLES,"Subtitle Size","How big text subtitles are drawn.\nDisc (PGS) subtitles keep the size they were made at.",false},
+ {SET_SUB_POS,SEC_SUBTITLES,"Subtitle Position","How far up the screen text subtitles sit.\nRaise them if your TV crops the bottom of the picture.",false},
  {SET_ONNOW,SEC_LIVETV,"On Now on Home","A Home row of what's on Live TV now: the show, its episode and times.\nUses the server's guide, else the one downloaded here.",false},
  {SET_GUIDE_UPDATE,SEC_LIVETV,"Update Guide","",true},
  {SET_GUIDE_AUTO,SEC_LIVETV,"Auto-Update Guide","At launch, update the guide in the background when it is over 12 hours old.\nOff: only Update Guide does.",false},
@@ -147,6 +149,8 @@ static SettingsRowView setting_view(const SettingDef& r){
  // The face and look apply to what the console draws.
  case SET_SUB_FONT:v.value=subtitle_font_label(settings.sub_font);v.lit=settings.sub_font!=0;v.dim=!settings.sub_console;break;
  case SET_SUB_COLOUR:v.value=T(subtitle_colour_label(settings.sub_colour));v.lit=settings.sub_colour!=0;v.dim=!settings.sub_console;break;
+ case SET_SUB_SIZE:v.value=T(subtitle_size_label(settings.sub_size));v.lit=settings.sub_size!=SUBSIZE_DEFAULT;v.dim=!settings.sub_console;break;
+ case SET_SUB_POS:v.value=T(subtitle_position_label(settings.sub_pos));v.lit=settings.sub_pos!=SUBPOS_DEFAULT;v.dim=!settings.sub_console;break;
  case SET_METHOD:v.value=T(settings.method==PLAY_DIRECT_FILE?"Direct file":settings.method==PLAY_TRANSCODE?"Always transcode":"Auto");break;
  case SET_THEME:v.value=theme_current_name();break;
  case SET_LANGUAGE:v.value=language_label();break;
@@ -177,6 +181,8 @@ static bool setting_step(SettingId id,int dir){
  case SET_SUB_DRAW:settings.sub_console=!settings.sub_console;break;
  case SET_SUB_FONT:if(!settings.sub_console)return false;settings.sub_font=(settings.sub_font+dir+SUBFONT_COUNT)%SUBFONT_COUNT;break;
  case SET_SUB_COLOUR:if(!settings.sub_console)return false;settings.sub_colour=(settings.sub_colour+dir+SUBCOLOUR_COUNT)%SUBCOLOUR_COUNT;break;
+ case SET_SUB_SIZE:if(!settings.sub_console)return false;settings.sub_size=(settings.sub_size+dir+SUBSIZE_COUNT)%SUBSIZE_COUNT;break;
+ case SET_SUB_POS:if(!settings.sub_console)return false;settings.sub_pos=(settings.sub_pos+dir+SUBPOS_COUNT)%SUBPOS_COUNT;break;
  case SET_THEME:theme_step(dir);return true;   // the theme keeps its own file
  case SET_LANGUAGE:language_step(dir);break;
  case SET_SAVER:settings.saver=!settings.saver;break;
@@ -300,7 +306,11 @@ struct PlayQueue { int track=0,tracks=0; bool has_prev=false,has_next=false; std
 static bool play_resume_once=false;
 static std::string audio_chip(const std::string& label);
 static PlayEnd play(Item item,int audio,int subtitle,const std::string& source,const std::string& audio_label="",const std::string& subtitle_label="",PlayQueue* queue=nullptr){
- const bool resume_on=settings.resume||play_resume_once;play_resume_once=false;
+ const bool resume_on=settings.resume||play_resume_once;
+ // The subtitle delay (Options) lasts for this video, through a track switch or
+ // a fallback, and for a run of episodes (play_episodes clears it once).
+ if(!queue&&!play_resume_once)player_subtitle_delay(0);
+ play_resume_once=false;
  struct UsbPollHold{UsbPollHold(){usb_poll_hold(true);}~UsbPollHold(){usb_poll_hold(false);}} usb_poll_held;
  UiInputScope input_scope;ScreensaverInhibit no_saver;++play_generation;page_cache_clear();std::string url,session,source_id;
  const bool live=!strcmp(item.base.type,"TvChannel"),audio_only=!strcmp(item.base.type,"Audio");
@@ -350,10 +360,17 @@ static PlayEnd play(Item item,int audio,int subtitle,const std::string& source,c
  if(!prepared){buffering_finish(false);end_playback(session);error_screen();return PLAY_STOPPED;}
  buffering_step(T("CONNECTING"),false,T("Cancel"));
  player_prefer_audio(offline?0:playback_audio_track());
+ // The server's HLS conversion (every video transcode) is one playlist of the
+ // whole film from 0:00, whatever start was asked for: its clock is the film's,
+ // and resuming opens it at the resume point. Other conversions start where
+ // asked, their clock from 0 there.
+ const bool hls=!offline&&!live&&url.find(".m3u8")!=std::string::npos;
+ const uint64_t resume_at=resume_on&&!live?item.resume:0;
+ player_prefer_start(hls?resume_at:0);
  // A file with no server shows what it flags; from the server, the chosen track
  // or none. A transcode that starts part way in has its subtitle file's times
  // from the start of the film, the stream's from where it started.
- {const bool from_start=offline||playback_is_static();const uint64_t start=resume_on&&!from_start&&!live?item.resume:0;
+ {const bool from_start=offline||playback_is_static()||hls;const uint64_t start=!from_start?resume_at:0;
   player_prefer_subtitle(offline?-1:playback_subtitle_track(),offline?std::string():playback_subtitle_url(),-(int64_t)start);
   player_subtitle_files(side_subs);
   if(!side_subs.empty())plog(("Playback: "+std::to_string(side_subs.size())+" subtitle file(s) beside it").c_str());}
@@ -361,9 +378,10 @@ static PlayEnd play(Item item,int audio,int subtitle,const std::string& source,c
  // A channel played directly gets 15 seconds before it falls back to the server.
  const bool remote=!offline&&playback_is_remote();const int start_limit=remote?15:45;
  bool paused=false,started=false,play_failed=false,cancelled=false,finished=false;PlayEnd skip=PLAY_STOPPED;time_t began=time(nullptr),last_report=began;bool reported=false;
- // A transcode starts at the resume point; the original file is sought to it.
+ // A non-HLS transcode starts at the resume point, its clock from 0 there; an
+ // HLS one was opened at it above; the original file is sought to it.
  const bool is_static=offline||playback_is_static();
- uint64_t base=resume_on&&!is_static?item.resume:0;bool direct_resume_pending=is_static&&resume_on&&item.resume;
+ uint64_t base=!is_static&&!hls?resume_at:0;bool direct_resume_pending=is_static&&resume_on&&item.resume;
  // Audio and subtitles in the player (PS3 Triangle): the item's tracks, asked
  // for when the menu opens; picking one restarts the stream with it.
  static JFMediaSources track_sources;int track_source=0;bool restart=false;
@@ -484,6 +502,10 @@ static PlayEnd play(Item item,int audio,int subtitle,const std::string& source,c
    if(!live&&!audio_only&&osd.has_prev)osd.options.push_back({"Previous Episode",""});
    if(!osd.chapters.empty())osd.options.push_back({"Chapters",TF("%d chapters",(int)osd.chapters.size())});
    if(!live)osd.options.push_back({"Audio / Subtitles",osd.subtitles.empty()?osd.audio:osd.audio+"  /  "+osd.subtitles});
+   // Subtitles the console draws (not burned in by the server): their delay,
+   // and for text their size and height, changed with Left / Right.
+   if(const int drawn=player_subtitles_drawn()){osd.options.push_back({"Subtitle Delay",subtitle_delay_text(player_subtitle_delay_ms())});
+    if(drawn==1){osd.options.push_back({"Subtitle Size",T(subtitle_size_label(settings.sub_size))});osd.options.push_back({"Subtitle Position",T(subtitle_position_label(settings.sub_pos))});}}
    osd.options.push_back({"Picture",T(settings.pic_aspect==PIC_FILL?"Fill":settings.pic_aspect==PIC_STRETCH?"Stretch":"Fit")});
    if(series){osd.options.push_back({"Skip Intros",skip_label(settings.skip_intro)});osd.options.push_back({"Skip Credits",skip_label(settings.skip_outro)});}
    osd.options.push_back({"Playback Statistics",T(settings.stats?"On":"Off")});
@@ -503,8 +525,18 @@ static PlayEnd play(Item item,int audio,int subtitle,const std::string& source,c
   }
   else if(osd.options_open){
    build_options();const int n=(int)osd.options.size();
+   // The subtitle rows change with Left / Right (held, they repeat) and the menu
+   // stays open; X puts the delay back in step, and steps size and height on.
+   auto sub_step=[&](const std::string& what,int dir){
+    if(what=="Subtitle Delay"){player_subtitle_delay(dir?subtitle_delay_step(player_subtitle_delay_ms(),dir):0);plog(("Playback: subtitle delay "+std::to_string(player_subtitle_delay_ms())+" ms").c_str());}
+    else if(what=="Subtitle Size"){settings.sub_size=(settings.sub_size+(dir<0?-1:1)+SUBSIZE_COUNT)%SUBSIZE_COUNT;save_settings();player_subtitle_look();}
+    else if(what=="Subtitle Position"){settings.sub_pos=(settings.sub_pos+(dir<0?-1:1)+SUBPOS_COUNT)%SUBPOS_COUNT;save_settings();player_subtitle_look();}
+    else return false;
+    build_options();return true;};
    if(b&ORBIS_PAD_BUTTON_UP)osd.options_sel=(osd.options_sel+n-1)%n;
    else if(b&ORBIS_PAD_BUTTON_DOWN)osd.options_sel=(osd.options_sel+1)%n;
+   else if(b&(ORBIS_PAD_BUTTON_LEFT|ORBIS_PAD_BUTTON_RIGHT))sub_step(osd.options[osd.options_sel].first,(b&ORBIS_PAD_BUTTON_LEFT)?-1:1);
+   else if((b&ORBIS_PAD_BUTTON_CROSS)&&sub_step(osd.options[osd.options_sel].first,0)){}
    else if(b&ORBIS_PAD_BUTTON_CROSS){const std::string what=osd.options[osd.options_sel].first;
     // The same as R1 / L1: the episode after or before, as the queue has them.
     if(what=="Next Episode"){osd.options_open=false;plog("Playback: next episode (Options)");skip=PLAY_NEXT;break;}
@@ -756,6 +788,7 @@ static void play_music(const Item& first){
 // A series plays on: when an episode ends the next starts by itself (from its
 // beginning), and R1 / L1 skip. The first keeps the detail page's choices.
 static void play_episodes(const Item& first,int audio,int subtitle,const std::string& source,const std::string& audio_label,const std::string& subtitle_label){
+ player_subtitle_delay(0);
  Item episode=first;bool chosen=true;
  for(;;){
   Item prev,next;PlayQueue queue;

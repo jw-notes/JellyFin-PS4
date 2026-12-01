@@ -519,7 +519,11 @@ void draw_options_menu(const PlayerOsd& osd){
   face_text(MX+30,y+3,T(osd.options[i].first.c_str()),lit?g_theme.white:g_theme.text,18,TextFace::Classic);
   const std::string& v=osd.options[i].second;
   if(!v.empty()){const std::string shown=fit_face(v,170,15,TextFace::Classic);face_text(MX+MW-30-face_text_width(shown,15,TextFace::Classic),y+6,shown,lit?g_theme.accent_alt:g_theme.text_dim,15,TextFace::Classic);}}
- draw_hints(MX+20,MY+mh-34,{{'|',"Select"},{'X',"Open"},{'C',"Close"}},16);
+ // A subtitle row changes in place: Left / Right adjust, X resets or steps.
+ const std::string& at=n?osd.options[osd.options_sel].first:std::string();
+ if(at=="Subtitle Delay")draw_hints(MX+20,MY+mh-34,{{'|',"Select"},{'-',"Adjust"},{'X',"Reset"},{'C',"Close"}},16);
+ else if(at=="Subtitle Size"||at=="Subtitle Position")draw_hints(MX+20,MY+mh-34,{{'|',"Select"},{'-',"Adjust"},{'C',"Close"}},16);
+ else draw_hints(MX+20,MY+mh-34,{{'|',"Select"},{'X',"Open"},{'C',"Close"}},16);
 }
 int chapter_at(const std::vector<PlayerChapter>& chapters,uint64_t ms){
  int at=-1;for(size_t i=0;i<chapters.size();++i){if(chapters[i].start<=ms)at=(int)i;else break;}return at;
@@ -970,6 +974,11 @@ enum AboutKind { A_HEAD, A_VER, A_ITEM, A_NAME, A_TEXT, A_GAP };
 struct AboutLine { AboutKind kind; const char* a; const char* b; };
 // Updates: the PS4 releases, newest first. Add each new release at the top.
 const AboutLine about_updates[]={
+ {A_VER,"1.17",nullptr},
+ {A_ITEM,"Sign in over https://: trust a server whose certificate the PS4 refuses.",nullptr},
+ {A_ITEM,"Settings > Subtitles: Subtitle Size and Subtitle Position.",nullptr},
+ {A_ITEM,"Subtitle Delay in Options while watching: Left / Right, 0.1 s a step.",nullptr},
+ {A_ITEM,"Scrubbing a resumed, converted video lands where the bar says.",nullptr},
  {A_VER,"1.16",nullptr},
  {A_ITEM,"Subtitles in Chinese, Japanese, Korean, Hebrew, Arabic and Persian.",nullptr},
  {A_ITEM,"Greek and Russian subtitles show in Noto Sans and Roboto Condensed too.",nullptr},

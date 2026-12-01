@@ -107,6 +107,11 @@ static bool option(const char* key,const char* value){int rc=mpv_set_option_stri
 // The audio track the next player_open() starts on (0: MPV chooses).
 static int next_audio_track=0;
 void player_prefer_audio(int track){next_audio_track=track;}
+// Where the next player_open() starts (0: the beginning). The server's HLS
+// playlist covers the whole film from 0:00, so a resumed conversion is opened
+// at its resume point here; the first segment asked for is then that one.
+static uint64_t next_start_ms=0;
+void player_prefer_start(uint64_t ms){next_start_ms=ms;}
 // A file's tag may be either form of the language's code: list them all for MPV.
 static std::string language_codes(const char* code){
  static const char* const known[][2]={{"en","en,eng"},{"ja","ja,jpn"},{"pt","pt,por"},{"de","de,ger,deu"},{"fr","fr,fre,fra"},{"es","es,spa"}};
@@ -124,6 +129,20 @@ struct SideFile{PlayerSubtitleFile file;bool loaded=false;};
 static std::vector<SideFile> side_files,next_side_files;
 static int next_sub_track=-1;static std::string next_sub_url,pending_sub_url;static int64_t next_sub_delay=0;
 void player_prefer_subtitle(int track,const std::string& url,int64_t delay_ms){next_sub_track=track;next_sub_url=url;next_sub_delay=delay_ms;}
+// The delay the stream needs (a conversion that starts part way), and the
+// viewer's own from Options: MPV's sub-delay is the two together.
+static int64_t stream_sub_delay=0;static int viewer_sub_delay=0;
+static void apply_sub_delay(){if(!player)return;char delay[32];snprintf(delay,sizeof delay,"%.3f",(stream_sub_delay+viewer_sub_delay)/1000.0);mpv_set_property_string(player,"sub-delay",delay);}
+void player_subtitle_delay(int ms){viewer_sub_delay=ms;apply_sub_delay();}
+int player_subtitle_delay_ms(){return viewer_sub_delay;}
+// Size and height from Settings, now: Options changes them while they show.
+// The size is a share of MPV's default font size (38 at 720 lines in current
+// MPV; asked, not assumed, as older builds differ).
+static std::string subtitle_font_size(){
+ double base=38;if(player){const std::string d=prop("option-info/sub-font-size/default-value");if(!d.empty()&&atof(d.c_str())>0)base=atof(d.c_str());}
+ char size[32];snprintf(size,sizeof size,"%.1f",base*subtitle_size_percent(settings.sub_size)/100.0);return size;
+}
+void player_subtitle_look(){if(!player)return;mpv_set_property_string(player,"sub-font-size",subtitle_font_size().c_str());mpv_set_property_string(player,"sub-margin-y",subtitle_margin(settings.sub_pos));}
 static std::string subtitle_fonts_dir(){
 #ifdef HOST_TEST
  const std::string dir=data_dir+"/fonts";
@@ -176,8 +195,12 @@ static void subtitle_options(){
  pending_sub_url=next_sub_url;side_files.swap(next_side_files);next_side_files.clear();
  if(!side_files.empty())plog(("MPV: "+std::to_string(side_files.size())+" subtitle file(s) beside it").c_str());
  if(next_sub_track==0||!next_sub_url.empty())option("sid","no");else if(next_sub_track>0)option("sid",std::to_string(next_sub_track).c_str());
- if(next_sub_delay){char delay[32];snprintf(delay,sizeof delay,"%.3f",next_sub_delay/1000.0);option("sub-delay",delay);}
- plog(("MPV: subtitles "+std::string(!next_sub_url.empty()?"from the server's file":next_sub_track==0?"off":next_sub_track>0?"track "+std::to_string(next_sub_track):"as the file says")+", "+subtitle_font_family(settings.sub_font)+", "+subtitle_colour_label(settings.sub_colour)).c_str());
+ // Size and height: plain text only. Pictures (PGS) stay as they were made, and
+ // ASS keeps the sizes and places its file gives.
+ option("sub-font-size",subtitle_font_size().c_str());option("sub-margin-y",subtitle_margin(settings.sub_pos));
+ stream_sub_delay=next_sub_delay;
+ if(next_sub_delay||viewer_sub_delay){char delay[32];snprintf(delay,sizeof delay,"%.3f",(next_sub_delay+viewer_sub_delay)/1000.0);option("sub-delay",delay);}
+ plog(("MPV: subtitles "+std::string(!next_sub_url.empty()?"from the server's file":next_sub_track==0?"off":next_sub_track>0?"track "+std::to_string(next_sub_track):"as the file says")+", "+subtitle_font_family(settings.sub_font)+", "+subtitle_colour_label(settings.sub_colour)+", "+subtitle_size_label(settings.sub_size)+", "+subtitle_position_label(settings.sub_pos)+(viewer_sub_delay?", delay "+subtitle_delay_text(viewer_sub_delay):std::string())).c_str());
  next_sub_track=-1;next_sub_url.clear();next_sub_delay=0;
 }
 // MPV's codec names, as a viewer knows them.
@@ -200,6 +223,12 @@ std::vector<PlayerAudioTrack> player_subtitle_tracks(){
   PlayerAudioTrack track;track.id=atoi(prop(at+"id").c_str());track.label=safe_log(label.empty()?"Subtitles":label);track.selected=prop(at+"selected")=="yes";tracks.push_back(track);}
  for(size_t i=0;i<side_files.size();++i)if(!side_files[i].loaded){PlayerAudioTrack track;track.id=-(int)i-1;track.label=side_files[i].file.label;tracks.push_back(track);}
  return tracks;
+}
+// What the console is drawing now: 0 nothing (off, or burned into the picture
+// by the server), 1 text, 2 a picture subtitle (PGS, DVD, DVB).
+int player_subtitles_drawn(){
+ if(!player)return 0;const std::string codec=prop("current-tracks/sub/codec");if(codec.empty())return 0;
+ return codec=="hdmv_pgs_subtitle"||codec=="dvd_subtitle"||codec=="dvb_subtitle"||codec=="xsub"?2:1;
 }
 void player_select_subtitle(int track){
  if(!player)return;
@@ -388,6 +417,8 @@ bool player_open(const std::string& url){
  else if(on_drive&&g_audio_lang[0])option("alang",language_codes(g_audio_lang).c_str());
  if(next_audio_track>0||on_drive)plog(("MPV: audio track "+(next_audio_track>0?std::to_string(next_audio_track):"by language "+language_codes(g_audio_lang))).c_str());
  next_audio_track=0;
+ if(next_start_ms){option("start",std::to_string(next_start_ms/1000.0).c_str());plog(("MPV: starting at "+std::to_string(next_start_ms/1000)+" s").c_str());}
+ next_start_ms=0;
  option("vd-lavc-threads","6");option("network-timeout","15");option("osd-level","0");
  // Memory: the read-ahead is capped, and the back buffer (kept for seeking
  // backwards, 50 MiB by default) mostly given up -- a 1080p stream ran out

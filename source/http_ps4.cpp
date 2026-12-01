@@ -101,7 +101,41 @@ void http_end(){
     if(pool>=0){sceNetPoolDestroy(pool);pool=-1;plog("network: pool released");}
     pthread_mutex_unlock(&mutex);
 }
+// ---- server certificates --------------------------------------------------------
+// The HTTP library checks an https:// server's certificate against the PS4's
+// own list of authorities, which is old: a self-signed certificate, or one from
+// a newer authority, is refused ("unknown CA"). The viewer may trust one
+// server they chose (sign-in asks): its certificate is then accepted as it is,
+// as FFmpeg already does for video. Every other https:// address stays checked.
+static std::vector<std::string> trusted_origins;
+static std::map<pthread_t,bool> cert_refused;   // by thread, as failure_details
+static void set_cert_refused(bool on){pthread_mutex_lock(&mutex);if(on)cert_refused[pthread_self()]=true;else cert_refused.erase(pthread_self());pthread_mutex_unlock(&mutex);}
+// "https://host:port" of a URL: what trust is given to.
+static std::string origin_of(const char* url){const char* host=strstr(url,"://");if(!host)return url;const char* end=strchr(host+3,'/');return end?std::string(url,end-url):std::string(url);}
+void http_trust_servers(const std::vector<std::string>& origins){pthread_mutex_lock(&mutex);trusted_origins=origins;pthread_mutex_unlock(&mutex);}
+std::string http_origin(const std::string& url){return origin_of(url.c_str());}
+bool http_certificate_refused(){pthread_mutex_lock(&mutex);const bool on=cert_refused.count(pthread_self())>0;pthread_mutex_unlock(&mutex);return on;}
+struct CertCheck{bool trusted=false;uint32_t refused=0;};
+static int32_t check_certificate(int32_t,uint32_t verify_error,void* const*,int32_t certs,void* arg){
+    CertCheck* check=(CertCheck*)arg;if(!verify_error||!check)return 0;
+    check->refused=verify_error;
+    char line[160];snprintf(line,sizeof line,"network: server certificate not verified (0x%08x, %d in chain)%s",(unsigned)verify_error,(int)certs,check->trusted?"; trusted by the viewer":"");plog(line);
+    return check->trusted?0:-1;
+}
+// Before a request on `con`: whether `url`'s server is trusted.
+static void watch_certificate(int con,const char* url,CertCheck& check){
+    set_cert_refused(false);if(strncmp(url,"https://",8))return;
+    const std::string origin=origin_of(url);
+    pthread_mutex_lock(&mutex);for(const auto& o:trusted_origins)if(o==origin)check.trusted=true;pthread_mutex_unlock(&mutex);
+    const int rc=sceHttpsSetSslCallback(con,check_certificate,&check);if(rc<0)result_log("certificate check",rc);
+}
+// After a failed send: say so when it was the certificate.
+static void certificate_failure(const CertCheck& check){
+    if(!check.refused||check.trusted)return;set_cert_refused(true);
+    set_failure("The PS4 does not trust this server's certificate.");
+}
 static void failed(const char* stage,int code,int req=-1){
+    set_cert_refused(false);
     char detail[256];int os_error=0;
     int rc=req>=0?sceHttpGetLastErrno(req,&os_error):-1;
     if(rc>=0&&os_error)snprintf(detail,sizeof detail,"%s failed (PS4 error 0x%08x, network error %d).",stage,(unsigned)code,os_error);
@@ -119,9 +153,10 @@ static int perform(int method,const char* url,const char* body,const char* token
     const char* verb=method==HTTP_POST?"POST":method==HTTP_DELETE?"DELETE":"GET";
     const std::string target=http_log_target(url);
     plog((std::string("HTTP ")+verb+" target="+target).c_str());
-    int con=sceHttpCreateConnectionWithURL(tmpl,url,false),req=-1,status=-1;
+    int con=sceHttpCreateConnectionWithURL(tmpl,url,false),req=-1,status=-1;CertCheck cert;
     if(con<0)failed("Create connection",con);
     else{
+        watch_certificate(con,url,cert);
         req=sceHttpCreateRequestWithURL2(con,verb,url,body?strlen(body):0);
         if(req<0)failed("Create request",req);
     }
@@ -145,7 +180,7 @@ static int perform(int method,const char* url,const char* body,const char* token
         sceHttpAddRequestHeader(req,"Accept-Encoding","identity",0);
         sceHttpAddRequestHeader(req,"Content-Type","application/json",0);
         int rc=cancelled?-1:sceHttpSendRequest(req,body,body?strlen(body):0);
-        if(rc<0){if(cancelled)set_failure("Request cancelled.");else failed("Send request",rc,req);}
+        if(rc<0){if(cancelled)set_failure("Request cancelled.");else{failed("Send request",rc,req);certificate_failure(cert);}}
         else{
             rc=sceHttpGetStatusCode(req,&status);
             if(rc<0){failed("Read status",rc,req);status=-1;}
@@ -180,13 +215,13 @@ int http_download_file(const char* url,const char* path,const std::function<bool
     if(tmpl<0||!url||(strncmp(url,"http://",7)&&strncmp(url,"https://",8))){failure_details[pthread_self()]="HTTP is not initialized or the address is invalid.";pthread_mutex_unlock(&mutex);return -1;}
     ++in_flight;pthread_mutex_unlock(&mutex);
     const std::string target=http_log_target(url);plog((std::string("HTTP download target=")+target).c_str());
-    int con=sceHttpCreateConnectionWithURL(tmpl,url,false),req=-1,status=-1;
+    int con=sceHttpCreateConnectionWithURL(tmpl,url,false),req=-1,status=-1;CertCheck cert;
     if(con<0)failed("Create connection",con);
-    else{req=sceHttpCreateRequestWithURL2(con,"GET",url,0);if(req<0)failed("Create request",req);}
+    else{watch_certificate(con,url,cert);req=sceHttpCreateRequestWithURL2(con,"GET",url,0);if(req<0)failed("Create request",req);}
     if(req>=0){
         sceHttpAddRequestHeader(req,"Accept","application/octet-stream",0);
         int rc=sceHttpSendRequest(req,nullptr,0);
-        if(rc<0)failed("Send request",rc,req);
+        if(rc<0){failed("Send request",rc,req);certificate_failure(cert);}
         else if((rc=sceHttpGetStatusCode(req,&status))<0){failed("Read status",rc,req);status=-1;}
         else if(status==200){
             int32_t result=0;size_t length=0;uint64_t total=sceHttpGetResponseContentLength(req,&result,&length)>=0&&result==0?length:0,got=0;
@@ -230,14 +265,14 @@ int http_download_to(const char* url,DownloadSink& sink,uint64_t offset,const st
     if(tmpl<0||!url||(strncmp(url,"http://",7)&&strncmp(url,"https://",8))){failure_details[pthread_self()]="HTTP is not initialized or the address is invalid.";pthread_mutex_unlock(&mutex);return -1;}
     ++in_flight;pthread_mutex_unlock(&mutex);
     const std::string target=http_log_target(url);plog((std::string("HTTP download target=")+target+" from="+std::to_string(offset)).c_str());
-    int con=sceHttpCreateConnectionWithURL(tmpl,url,false),req=-1,status=-1;
+    int con=sceHttpCreateConnectionWithURL(tmpl,url,false),req=-1,status=-1;CertCheck cert;
     if(con<0)failed("Create connection",con);
-    else{req=sceHttpCreateRequestWithURL2(con,"GET",url,0);if(req<0)failed("Create request",req);}
+    else{watch_certificate(con,url,cert);req=sceHttpCreateRequestWithURL2(con,"GET",url,0);if(req<0)failed("Create request",req);}
     if(req>=0){
         sceHttpAddRequestHeader(req,"Accept","application/octet-stream",0);
         if(offset){const std::string range="bytes="+std::to_string(offset)+"-";sceHttpAddRequestHeader(req,"Range",range.c_str(),0);}
         int rc=sceHttpSendRequest(req,nullptr,0);
-        if(rc<0)failed("Send request",rc,req);
+        if(rc<0){failed("Send request",rc,req);certificate_failure(cert);}
         else if((rc=sceHttpGetStatusCode(req,&status))<0){failed("Read status",rc,req);status=-1;}
         else if(status==200||(status==206&&offset)){
             // 206: the rest, appended. 200: the server ignored the range, so start again.

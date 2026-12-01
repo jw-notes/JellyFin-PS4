@@ -35,6 +35,25 @@ static void row(int y, const std::string& label, bool selected) {
     text(70, y + 18, T(label.c_str()), selected ? g_theme.accent : g_theme.text, 24, 1130);
 }
 
+// The PS4 refused the server's certificate: say why, and let the viewer trust
+// this one server (their own, behind a reverse proxy with a self-signed or
+// newer certificate). True when they chose to.
+static bool trust_screen(const std::string& server) {
+    UiInputScope input_scope;
+    release_buttons();
+    for (;;) {
+        login_header("Untrusted certificate");
+        text(60, 116, http_origin(server), g_theme.text_dim);
+        wrapped(60, 170, T("The PS4 does not trust this server's certificate. It may be self-signed, or from an authority newer than the console's own list."), g_theme.text, 3);
+        wrapped(60, 300, T("Connect anyway only if this is your own server. The console will remember it and stop checking its certificate."), g_theme.text_dim, 3);
+        hint_bar({{'X', "Trust and connect"}, {'C', "Back"}}); present();
+        const auto b = pressed();
+        if (b & ORBIS_PAD_BUTTON_CROSS) { release_buttons(); return true; }
+        if (b & ORBIS_PAD_BUTTON_CIRCLE) { release_buttons(); return false; }
+        usleep(16000);
+    }
+}
+
 // offline: plays from a USB drive or the downloads with no server (may be empty).
 static bool server_screen(std::string& server, const std::function<void()>& offline) {
     int selected = 0;
@@ -57,6 +76,14 @@ static bool server_screen(std::string& server, const std::function<void()>& offl
             else if (selected == 1) {
                 login_notice("Checking server...");
                 if (connect_server(server)) { server = g_server; return true; }
+                // The certificate, not the address: offer to trust this server.
+                if (http_certificate_refused()) {
+                    std::string url;
+                    if (build_server_url(server, "", url) && trust_screen(url) && trust_server(url)) {
+                        login_notice("Checking server...");
+                        if (connect_server(server)) { server = g_server; return true; }
+                    } else { release_buttons(); continue; }
+                }
                 login_error();
             } else return false;
             release_buttons();

@@ -23,6 +23,9 @@ static int perform_host(int method,const char* url,const char* body,const char* 
  close(in[0]);close(output[1]);if(body&&*body){size_t at=0,n=strlen(body);while(at<n){ssize_t z=write(in[1],body+at,n-at);if(z<=0)break;at+=z;}}close(in[1]);std::string result;char b[8192];ssize_t n;while((n=read(output[0],b,sizeof b))>0)result.append(b,n);close(output[0]);int code;waitpid(pid,&code,0);out[0]=0;if(!WIFEXITED(code)||WEXITSTATUS(code))return -1;auto pos=result.rfind('\n');if(pos==std::string::npos)return -1;int status=atoi(result.c_str()+pos+1);if(pos>=(size_t)cap)return -1;memcpy(out,result.data(),pos);out[pos]=0;if(count)*count=(int)pos;if(status==401&&token&&*token)g_auth_expired=true;return status;
 }
 std::string http_failure_detail(){return "The host HTTP client could not reach the server.";}
+void http_trust_servers(const std::vector<std::string>&){}
+std::string http_origin(const std::string& url){const auto host=url.find("://");const auto end=host==std::string::npos?std::string::npos:url.find('/',host+3);return end==std::string::npos?url:url.substr(0,end);}
+bool http_certificate_refused(){return false;}
 
 int http_request(int method,const char* url,const char* body,const char* token,char* out,int cap){return perform_host(method,url,body,token,out,cap,nullptr);}
 int http_fetch_binary(const char* url,const char* token,uint8_t* out,int cap){int count=0;int status=perform_host(HTTP_GET,url,"",token,(char*)out,cap,&count);return status==200?count:-1;}

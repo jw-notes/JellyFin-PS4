@@ -44,7 +44,8 @@ struct Settings { int bitrate=20000000; bool resume=true; int method=PLAY_AUTO; 
  bool download_usb=false;
  // Subtitles (subtitles.h): drawn by the console or burned in by the server,
  // and the console's face and look.
- bool sub_console=true; int sub_font=0,sub_colour=0; };
+ // Text subtitles' size and height (SUBSIZE_*, SUBPOS_*).
+ bool sub_console=true; int sub_font=0,sub_colour=0,sub_size=1,sub_pos=1; };
 enum { SKIP_OFF, SKIP_BUTTON, SKIP_AUTO };
 // An intro or the credits, as the server marks them, in ms from the start.
 struct MediaSegment { bool outro=false; uint64_t start=0,end=0; };
@@ -83,6 +84,15 @@ bool login(const std::string& user,const std::string& password);
 void logout();
 void app_shutdown();
 std::string http_failure_detail();
+// https:// servers whose certificate the PS4 cannot verify (self-signed, or a
+// newer authority) but the viewer trusts, as "https://host:port" origins; and
+// whether this thread's last request was refused over its certificate.
+void http_trust_servers(const std::vector<std::string>& origins);
+std::string http_origin(const std::string& url);
+bool http_certificate_refused();
+// The trusted servers, kept for every user of the console (app.cpp).
+void trusted_servers_load();
+bool trust_server(const std::string& url);
 // Stream a GET to a file (see http_ps4.cpp); returns the HTTP status or -1.
 #include <functional>
 int http_download_file(const char* url,const char* path,const std::function<bool(uint64_t,uint64_t)>& progress);

@@ -94,6 +94,8 @@ bool storage_init(int user){
   settings.download_usb=number(j.c_str(),"dl_usb")!=0;
   if(j.find("\"sub_console\"")!=std::string::npos)settings.sub_console=number(j.c_str(),"sub_console")!=0;
   settings.sub_font=(int)(number(j.c_str(),"sub_font")%SUBFONT_COUNT);settings.sub_colour=(int)(number(j.c_str(),"sub_colour")%SUBCOLOUR_COUNT);
+  if(j.find("\"sub_size\"")!=std::string::npos)settings.sub_size=(int)(number(j.c_str(),"sub_size")%SUBSIZE_COUNT);
+  if(j.find("\"sub_pos\"")!=std::string::npos)settings.sub_pos=(int)(number(j.c_str(),"sub_pos")%SUBPOS_COUNT);
   if(j.find("\"guide_auto\"")!=std::string::npos)settings.guide_auto=number(j.c_str(),"guide_auto")!=0;
   settings.guide_url=field(j.c_str(),"guide_url");settings.guide_found=field(j.c_str(),"guide_found");
   if(j.find("\"skip_intro\"")!=std::string::npos)settings.skip_intro=(int)number(j.c_str(),"skip_intro")%3;
@@ -102,7 +104,7 @@ bool storage_init(int user){
   if(j.find("\"pic_w\"")!=std::string::npos){settings.pic_aspect=(int)number(j.c_str(),"pic_aspect")%3;settings.pic_w=std::max(50,std::min(110,(int)number(j.c_str(),"pic_w")));settings.pic_h=std::max(50,std::min(110,(int)number(j.c_str(),"pic_h")));
    // Shifts are stored offset by 100: the JSON reader here takes no minus sign.
    settings.pic_x=std::max(-40,std::min(40,(int)number(j.c_str(),"pic_x")-100));settings.pic_y=std::max(-40,std::min(40,(int)number(j.c_str(),"pic_y")-100));}}return true;}
-bool save_settings(){return write_atomic("settings.json","{\"v\":11,\"bitrate\":"+std::to_string(settings.bitrate)+",\"resume\":"+std::to_string(settings.resume)+",\"method\":"+std::to_string(settings.method)+",\"saver\":"+std::to_string(settings.saver)+",\"saver_delay\":"+std::to_string(settings.saver_delay)+",\"language\":"+json_quote(settings.language)+",\"hd1080\":"+std::to_string(settings.hd1080)+",\"debug\":"+std::to_string(settings.debug_log)+",\"pic_aspect\":"+std::to_string(settings.pic_aspect)+",\"pic_w\":"+std::to_string(settings.pic_w)+",\"pic_h\":"+std::to_string(settings.pic_h)+",\"pic_x\":"+std::to_string(settings.pic_x+100)+",\"pic_y\":"+std::to_string(settings.pic_y+100)+",\"viz\":"+std::to_string(settings.viz)+",\"volume\":"+std::to_string(settings.volume)+",\"home_order\":"+json_quote(settings.home_order)+",\"skip_intro\":"+std::to_string(settings.skip_intro)+",\"skip_outro\":"+std::to_string(settings.skip_outro)+",\"home_onnow\":"+std::to_string(settings.home_onnow)+",\"dl_usb\":"+std::to_string(settings.download_usb)+",\"guide_auto\":"+std::to_string(settings.guide_auto)+",\"guide_url\":"+json_quote(settings.guide_url)+",\"guide_found\":"+json_quote(settings.guide_found)+",\"sub_console\":"+std::to_string(settings.sub_console)+",\"sub_font\":"+std::to_string(settings.sub_font)+",\"sub_colour\":"+std::to_string(settings.sub_colour)+",\"stats\":"+std::to_string(settings.stats)+"}");}
+bool save_settings(){return write_atomic("settings.json","{\"v\":11,\"bitrate\":"+std::to_string(settings.bitrate)+",\"resume\":"+std::to_string(settings.resume)+",\"method\":"+std::to_string(settings.method)+",\"saver\":"+std::to_string(settings.saver)+",\"saver_delay\":"+std::to_string(settings.saver_delay)+",\"language\":"+json_quote(settings.language)+",\"hd1080\":"+std::to_string(settings.hd1080)+",\"debug\":"+std::to_string(settings.debug_log)+",\"pic_aspect\":"+std::to_string(settings.pic_aspect)+",\"pic_w\":"+std::to_string(settings.pic_w)+",\"pic_h\":"+std::to_string(settings.pic_h)+",\"pic_x\":"+std::to_string(settings.pic_x+100)+",\"pic_y\":"+std::to_string(settings.pic_y+100)+",\"viz\":"+std::to_string(settings.viz)+",\"volume\":"+std::to_string(settings.volume)+",\"home_order\":"+json_quote(settings.home_order)+",\"skip_intro\":"+std::to_string(settings.skip_intro)+",\"skip_outro\":"+std::to_string(settings.skip_outro)+",\"home_onnow\":"+std::to_string(settings.home_onnow)+",\"dl_usb\":"+std::to_string(settings.download_usb)+",\"guide_auto\":"+std::to_string(settings.guide_auto)+",\"guide_url\":"+json_quote(settings.guide_url)+",\"guide_found\":"+json_quote(settings.guide_found)+",\"sub_console\":"+std::to_string(settings.sub_console)+",\"sub_font\":"+std::to_string(settings.sub_font)+",\"sub_colour\":"+std::to_string(settings.sub_colour)+",\"sub_size\":"+std::to_string(settings.sub_size)+",\"sub_pos\":"+std::to_string(settings.sub_pos)+",\"stats\":"+std::to_string(settings.stats)+"}");}
 // Share Sign-in (PS3): one PS4 user lends their sign-in to the console's
 // users with none of their own. It is a copy of their session beside the
 // users' folders, with whose it is; theirs keeps it up to date.
@@ -157,7 +159,19 @@ bool share_use(){
  if(shared_name().empty()||!apply_session(read_file(SHARED_SESSION)))return false;
  g_session_shared=true;remove(jf_data_path("no-shared"));plog("Account: using the console's shared sign-in");return true;
 }
+// Servers whose certificate the viewer trusted at sign-in: one origin a line,
+// for the whole console (a shared sign-in uses the same server).
+static const char* TRUSTED_SERVERS="../trusted-servers";
+static std::vector<std::string> trusted_list(){std::vector<std::string> out;const std::string t=read_file(TRUSTED_SERVERS);size_t at=0;
+ while(at<t.size()){size_t end=t.find('\n',at);if(end==std::string::npos)end=t.size();std::string line=t.substr(at,end-at);if(!line.empty()&&line.back()=='\r')line.pop_back();if(!line.empty())out.push_back(line);at=end+1;}return out;}
+void trusted_servers_load(){const auto list=trusted_list();http_trust_servers(list);if(!list.empty())plog(("Account: "+std::to_string(list.size())+" server certificate(s) trusted by the viewer").c_str());}
+bool trust_server(const std::string& url){
+ const std::string origin=http_origin(url);auto list=trusted_list();for(const auto& o:list)if(o==origin){http_trust_servers(list);return true;}
+ list.push_back(origin);std::string text;for(const auto& o:list)text+=o+"\n";
+ http_trust_servers(list);plog(("Account: the viewer trusts the certificate of "+origin).c_str());return write_atomic(TRUSTED_SERVERS,text);
+}
 bool load_session(){
+ trusted_servers_load();
  g_session_shared=false;
  if(apply_session(read_file("session.json"))){
   // Saved before sealing: sealed now (and the shared copy with it), so no plain token stays on the console.
